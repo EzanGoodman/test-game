@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Harvest Haven</title>
+<meta name="claude:search" content="Harvest Haven is a cozy isometric farming and ranch game played in the browser, with Indonesian text. You plant and mutate seeds, raise chickens, cows and sheep, craft goods, sell them and expand the farm. Colorful touch-friendly farm simulator.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>/*CSS*/</style>
+</head>
+<body>
+<canvas id="world"></canvas>
+
+<div id="hud">
+  <div class="topl">
+    <button class="profile" data-a="open" data-v="house" aria-label="Profil"><img id="avatar" alt=""><span><b id="level">Lv. 1</b><span class="xp"><i id="xpfill"></i></span></span></button>
+    <div class="stat"><img data-ic="coin" alt=""><b id="coins">0</b></div>
+    <button class="stat" data-a="open" data-v="inventory"><img data-ic="bag" alt=""><b id="storage"></b></button>
+  </div>
+  <div class="topr">
+    <div class="stat" id="weather"></div>
+    <button class="round" data-a="open" data-v="settings" aria-label="Pengaturan"><img data-ic="gear" alt=""></button>
+  </div>
+  <nav class="side">
+    <button data-a="open" data-v="shop"><img data-ic="shop" alt=""><span>Toko</span></button>
+    <button data-a="open" data-v="inventory"><img data-ic="bag" alt=""><span>Gudang</span></button>
+    <button data-a="open" data-v="orders"><img data-ic="order" alt=""><span>Pesanan</span><i id="dot-order" class="dot" hidden></i></button>
+    <button data-a="open" data-v="quests"><img data-ic="quest" alt=""><span>Quest</span><i id="dot-quest" class="dot" hidden></i></button>
+    <button data-a="open" data-v="book"><img data-ic="book" alt=""><span>Almanak</span></button>
+  </nav>
+  <div class="zoom"><button data-a="zoom" data-v="1.2" aria-label="Perbesar">+</button><button data-a="zoom" data-v="0.83" aria-label="Perkecil">−</button><button data-a="center" aria-label="Ke ladang">⌂</button></div>
+  <div id="goal" hidden></div>
+  <div id="chip" hidden></div>
+  <div id="tools"></div>
+</div>
+
+<div id="modal" hidden>
+  <section class="sheet" role="dialog" aria-labelledby="ptitle">
+    <header><h2 id="ptitle"></h2><button class="x" data-a="close" aria-label="Tutup">✕</button></header>
+    <div id="ptabs"></div>
+    <div id="pbody"></div>
+  </section>
+</div>
+<div id="toast" role="status"></div>
+<script>/*JS*/</script>
+</body>
+</html>
