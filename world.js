@@ -26,7 +26,7 @@ function seeded(n) { return () => hash(n++); }
 
 /* tanah statis digambar sekali */
 function buildGround() {
-  const W = 2000, H = 1300, S2 = 2;
+  const W = 2000, H = 1300, S2 = 1.5;
   const c = document.createElement('canvas'); c.width = W*S2; c.height = H*S2;
   const g = c.getContext('2d'); g.scale(S2,S2); g.translate(W/2, H/2 - MAP_N*TH/2);
   const rnd = seeded(11);
@@ -52,7 +52,10 @@ function buildGround() {
   for (const jj of [4.2,5.4]) { let prev=null; for (let k=0;k<=4;k++) { const u=k/4, base=iso(17+u*2.8,jj,bz(u)), top=iso(17+u*2.8,jj,bz(u)+14); line(g,...base,...top,'#8a5530',3); if (prev) line(g,...prev,...top,'#a86f3e',3); prev=top; } }
   /* bunga liar */
   for (let k=0;k<170;k++) { const p = iso(rnd()*24-2, rnd()*24-2); const col = ['#fff','#ffd23a','#ff8fb0','#c79bf5'][Math.floor(rnd()*4)]; ell(g,p[0],p[1],2,1.6,col); ell(g,p[0]+5,p[1]+2,1.6,1.3,col); }
-  ground = { c, W, H };
+  /* pohon di tepi belakang tidak pernah menutupi objek lain: tempel permanen di tanah */
+  for (const o of SCENERY.filter(isBaked).sort((a,b) => a.i+a.j-b.i-b.j)) blit(g, scenerySprite(o), ...iso(o.i,o.j), o.s);
+  ground = { c, W, H, S:S2, x:-W/2, y:MAP_N*TH/2-H/2 };
+  buildStatics();
 }
 
 /* pohon & semak di sekeliling */
@@ -71,13 +74,29 @@ const SCENERY = (() => {
   return list;
 })();
 
+/* sprite pohon/semak/batu: satu per jenis, diskalakan saat digambar */
+const sceneryCache = {};
+function scenerySprite(o) {
+  const flower = o.i>5 ? '#fff' : '#ffd23a';
+  const key = o.t + (o.t==='oak' ? o.f||'' : o.t==='bush' ? flower : '');
+  return sceneryCache[key] = sceneryCache[key] || makeSprite(-38,-85,38,20, 3, g =>
+    o.t==='pine' ? pine(g,0,0) : o.t==='oak' ? oak(g,0,0,1,o.f) : o.t==='bush' ? bush(g,0,0,1,flower) : rock(g,0,0));
+}
+function isBaked(o) {
+  if (o.i >= 0 && o.j >= 0) return false;
+  if (Math.abs(o.i+.6) < 3 && Math.abs(o.j-4.4) < 3) return false; // dekat air terjun
+  const [x,y] = iso(o.i,o.j);
+  return Math.abs(x) < 950 && y > -240 && y < 940;                 // muat di kanvas tanah
+}
+
 function fenceRun(items, i0,j0,i1,j1, color='#b57a3f', gap=null) {
   const len = Math.hypot(i1-i0,j1-j0), n = Math.max(1,Math.round(len));
   for (let k=0;k<n;k++) {
     const a = [i0+(i1-i0)*k/n, j0+(j1-j0)*k/n], b = [i0+(i1-i0)*(k+1)/n, j0+(j1-j0)*(k+1)/n];
     if (gap === k) continue;
-    items.push({ d:(a[0]+a[1]+b[0]+b[1])/2, draw:g => {
-      const p = iso(...a), q = iso(...b);
+    const p = iso(...a), q = iso(...b);
+    items.push({ d:(a[0]+a[1]+b[0]+b[1])/2,
+      box:[Math.min(p[0],q[0])-6, Math.min(p[1],q[1])-24, Math.max(p[0],q[0])+6, Math.max(p[1],q[1])+4], draw:g => {
       for (const z of [8,14]) line(g,p[0],p[1]-z,q[0],q[1]-z,color,3);
       for (const r of [p,q]) { line(g,r[0],r[1],r[0],r[1]-18,shade(color,-.2),4.5); ell(g,r[0],r[1]-18,3,1.8,shade(color,.3)); }
     }});
@@ -92,15 +111,31 @@ fenceRun(FENCES,5.6,6.75,11.9,6.75,'#e8dcc0'); fenceRun(FENCES,5.6,12.3,11.9,12.
 fenceRun(FENCES,5.45,6.9,5.45,12.2,'#e8dcc0',2);
 fenceRun(FENCES,16.6,11.2,16.6,13.6,'#c98a4b'); fenceRun(FENCES,16.6,15.3,16.6,18,'#c98a4b'); fenceRun(FENCES,17,18,20.6,18,'#c98a4b');
 
+/* objek diam: disiapkan dan diurutkan SEKALI saja */
+let STATICS = [];
+const boxAt = (x,y,w,up,down) => [x-w, y-up, x+w, y+down];
+function buildStatics() {
+  const list = FENCES.slice();
+  for (const o of SCENERY) if (!isBaked(o)) {
+    const [x,y] = iso(o.i,o.j), s = scenerySprite(o);
+    list.push({ d:o.i+o.j, box:boxAt(x,y,38*o.s,85*o.s,20*o.s), draw:g => blit(g,s,x,y,o.s) });
+  }
+  const fixed = (d, at, draw) => { const [x,y] = iso(...at); list.push({ d, box:boxAt(x,y,30,60,20), draw:g => draw(g,x,y) }); };
+  fixed(19, [12.5,6.2], (g,x,y) => drawDeco(g,'scarecrow',x,y,0));
+  fixed(30.2, [14.6,13.6], (g,x,y) => crate(g,x,y,'#f5831f'));
+  fixed(30.2, [1.6,11], (g,x,y) => crate(g,x,y,'#5cb03c'));
+  STATICS = list.sort((a,b) => a.d-b.d);
+}
+
 /* posisi hewan berkeliaran */
 const walkers = {};
-function walker(a, idx, now) {
+function walker(a, idx, now, dt) {
   const pen = PENS[a.type];
   let w = walkers[a.id];
   if (!w) { const sx = pen.i+.6+(idx%3)*.85, sy = pen.j+.7+Math.floor(idx/3)*1.3; w = walkers[a.id] = { i:sx, j:sy, ti:sx, tj:sy, next:now+Math.random()*4000, dir:1 }; }
   if (now > w.next) { w.ti = pen.i+.45+Math.random()*(pen.w-.9); w.tj = pen.j+.45+Math.random()*(pen.d-.9); w.next = now+3000+Math.random()*6000; }
   const di = w.ti-w.i, dj = w.tj-w.j, m = Math.hypot(di,dj);
-  if (m > .03) { w.i += di/m*.006; w.j += dj/m*.006; if (Math.abs(di-dj)>.05) w.dir = di-dj>0?1:-1; }
+  if (m > .03) { const step = Math.min(m, dt*.0002); w.i += di/m*step; w.j += dj/m*step; if (Math.abs(di-dj)>.05) w.dir = di-dj>0?1:-1; }
   return w;
 }
 
@@ -121,30 +156,64 @@ const fmtTime = ms => { const s = Math.max(0,Math.ceil(ms/1000)); return s>=3600
 const plotPos = k => [PLOT_I + k%PLOT_COLS, PLOT_J + Math.floor(k/PLOT_COLS)];
 let selectedPlot = -1;
 
-function render(t) {
-  const now = clock(), g = ctx;
-  g.setTransform(1,0,0,1,0,0); g.fillStyle = '#7ab844'; g.fillRect(0,0,cv.width,cv.height);
-  g.setTransform(DPR*cam.z,0,0,DPR*cam.z, DPR*(VW/2-cam.x*cam.z), DPR*(VH/2-cam.y*cam.z));
-  g.drawImage(ground.c, -ground.W/2, MAP_N*TH/2-ground.H/2, ground.W, ground.H);
-  /* kilau air */
-  for (let k=0;k<14;k++) { const q = k<9?POND:RIVER, p = iso(q.i+.5+hash(k*3)*(q.w-1), q.j+.6+hash(k*7)*(q.d-1.2)), a = (Math.sin(t/600+k*1.7)+1)/2; line(g,p[0]-6*a,p[1],p[0]+6*a,p[1],`rgba(255,255,255,${.6*a})`,1.6); }
+/* DPR 1 selama kamera bergerak, kembali tajam (maks 1.5) setelah diam */
+let lastCam = '', movedAt = 0, lastT = 0;
+const baseDPR = () => Math.min(1.5, window.devicePixelRatio || 1);
+function applyDPR(v) {
+  DPR = v;
+  const w = Math.round(VW*v), h = Math.round(VH*v);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+const view = { x0:0, y0:0, x1:0, y1:0 };
+const seen = b => b[2] > view.x0 && b[0] < view.x1 && b[3] > view.y0 && b[1] < view.y1;
 
-  const items = FENCES.slice();
-  const add = (d, draw) => items.push({ d, draw });
-  for (const o of SCENERY) { const [x,y] = iso(o.i,o.j); add(o.i+o.j, g => o.t==='pine'?pine(g,x,y,o.s):o.t==='oak'?oak(g,x,y,o.s,o.f):o.t==='bush'?bush(g,x,y,o.s,o.i>5?'#fff':'#ffd23a'):rock(g,x,y,o.s)); }
-  /* air terjun */
-  add(-3, g => { const [x,y] = iso(-.6,4.4); for (const [dx,dy,s] of [[-34,-20,2.2],[30,-28,2.4],[-4,-50,2.6],[-44,8,1.4],[40,2,1.5]]) rock(g,x+dx,y+dy,s);
-    const gr = g.createLinearGradient(0,y-70,0,y); gr.addColorStop(0,'#bdeeff'); gr.addColorStop(1,'#3fb4e4'); poly(g,[[x-14,y-66],[x+14,y-66],[x+20,y],[x-20,y]],gr);
-    for (let k=0;k<6;k++) { const p=((t/900)+k/6)%1; line(g,x-10+k*4,y-64+p*56,x-10+k*4,y-52+p*56,'rgba(255,255,255,.85)',2); }
-    ell(g,x,y+4,34,13,'#4cc0e8'); for (let k=0;k<5;k++) ball(g,x-20+k*10,y+1+Math.sin(t/200+k)*2,6,'#e9fbff'); });
+let fallsBack = null;
+function drawWaterfall(g, t) {
+  const [x,y] = iso(-.6,4.4);
+  fallsBack = fallsBack || makeSprite(x-90, y-110, x+90, y+30, 2.5, c => {
+    for (const [dx,dy,s] of [[-34,-20,2.2],[30,-28,2.4],[-4,-50,2.6],[-44,8,1.4],[40,2,1.5]]) rock(c,x+dx,y+dy,s);
+    const gr = c.createLinearGradient(0,y-70,0,y); gr.addColorStop(0,'#bdeeff'); gr.addColorStop(1,'#3fb4e4');
+    poly(c,[[x-14,y-66],[x+14,y-66],[x+20,y],[x-20,y]],gr);
+  });
+  blit(g, fallsBack);
+  for (let k=0;k<6;k++) { const p=((t/900)+k/6)%1; line(g,x-10+k*4,y-64+p*56,x-10+k*4,y-52+p*56,'rgba(255,255,255,.85)',2); }
+  ell(g,x,y+4,34,13,'#4cc0e8'); for (let k=0;k<5;k++) ball(g,x-20+k*10,y+1+Math.sin(t/200+k)*2,6,'#e9fbff');
+}
+
+function render(t) {
+  const now = clock(), g = ctx, dt = Math.min(100, t-lastT); lastT = t;
+  const camKey = cam.x+','+cam.y+','+cam.z;
+  if (camKey !== lastCam) { if (lastCam) movedAt = t; lastCam = camKey; }
+  applyDPR(movedAt && t-movedAt < 200 ? Math.min(1, baseDPR()) : baseDPR());
+
+  const m = 40; // margin aman (satuan dunia)
+  view.x0 = cam.x - VW/2/cam.z - m; view.x1 = cam.x + VW/2/cam.z + m;
+  view.y0 = cam.y - VH/2/cam.z - m; view.y1 = cam.y + VH/2/cam.z + m;
+
+  g.setTransform(1,0,0,1,0,0);
+  if (view.x0 < ground.x || view.x1 > ground.x+ground.W || view.y0 < ground.y || view.y1 > ground.y+ground.H) { g.fillStyle = '#8cc94c'; g.fillRect(0,0,cv.width,cv.height); }
+  g.setTransform(DPR*cam.z,0,0,DPR*cam.z, DPR*(VW/2-cam.x*cam.z), DPR*(VH/2-cam.y*cam.z));
+  /* hanya potongan tanah yang terlihat */
+  const gx = Math.max(view.x0, ground.x), gy = Math.max(view.y0, ground.y);
+  const gw = Math.min(view.x1, ground.x+ground.W) - gx, gh = Math.min(view.y1, ground.y+ground.H) - gy;
+  if (gw > 0 && gh > 0) g.drawImage(ground.c, (gx-ground.x)*ground.S, (gy-ground.y)*ground.S, gw*ground.S, gh*ground.S, gx, gy, gw, gh);
+  /* kilau air */
+  for (let k=0;k<14;k++) { const q = k<9?POND:RIVER, p = iso(q.i+.5+hash(k*3)*(q.w-1), q.j+.6+hash(k*7)*(q.d-1.2)); if (!seen([p[0],p[1],p[0],p[1]])) continue; const a = (Math.sin(t/600+k*1.7)+1)/2; line(g,p[0]-6*a,p[1],p[0]+6*a,p[1],`rgba(255,255,255,${.6*a})`,1.6); }
+
+  /* objek dinamis: hanya yang terlihat yang dimasukkan */
+  const items = [];
+  const add = (d, box, draw) => { if (seen(box)) items.push({ d, draw }); };
+  const [fx0,fy0] = iso(-.6,4.4);
+  add(-3, boxAt(fx0,fy0,90,110,30), g => drawWaterfall(g,t));
 
   const ready = [];
   for (const [id,o] of Object.entries(PLACES)) {
     const b = S.buildings[id];
-    add(o.i+o.w/2+o.j+o.d/2 + .3, g => {
+    add(o.i+o.w/2+o.j+o.d/2 + .3, buildingBox(o), g => {
       poly(g, diamond(o.i-.12,o.j-.12,o.w+.24,o.d+.24), 'rgba(60,80,20,.2)');
-      if (b && !b.open) { g.globalAlpha = .42; BUILD[id](g,o.i,o.j,t,false); g.globalAlpha = 1; const [x,y]=iso(o.i+o.w/2,o.j+o.d/2,40); bubble(g,x,y,'lock',t); tag(g,x,y+34,BUILDINGS[id].name+' · Lv'+BUILDINGS[id].lvl); return; }
-      BUILD[id](g,o.i,o.j,t, b && b.queue.length && b.queue[b.queue.length-1].readyAt>now);
+      if (b && !b.open) { g.globalAlpha = .42; drawBuilding(g,id,o); BUILD_FX[id]?.(g,o.i,o.j,t,false); g.globalAlpha = 1; const [x,y]=iso(o.i+o.w/2,o.j+o.d/2,40); bubble(g,x,y,'lock',t); tag(g,x,y+34,BUILDINGS[id].name+' · Lv'+BUILDINGS[id].lvl); return; }
+      drawBuilding(g,id,o);
+      BUILD_FX[id]?.(g,o.i,o.j,t, b && b.queue.length && b.queue[b.queue.length-1].readyAt>now);
       const [x,y] = iso(o.i+o.w/2,o.j+o.d/2,o.h+12);
       if (b) { const q = b.queue[0]; if (q && q.readyAt<=now) bubble(g,x,y,q.r,t); else if (q) tag(g,x,y+8,fmtTime(q.readyAt-now)); }
       if (id==='board' && S.orders.some(o => !o.wait && Object.entries(o.want).every(([k,n])=>have(k)>=n))) bubble(g,x,y-4,'order',t,'#d8ffc4');
@@ -153,14 +222,15 @@ function render(t) {
   }
   /* lahan */
   for (let k=0;k<S.plots.length;k++) {
-    const p = S.plots[k], [i,j] = plotPos(k);
+    const p = S.plots[k], [i,j] = plotPos(k), [cx,cy] = iso(i+.5,j+.5), box = boxAt(cx,cy,48,70,24);
+    if (!seen(box)) continue;
     if (!p.open) {
       const next = EXPANSIONS[S.expansion], mine = next && next.cells.some(([c,r])=>r*PLOT_COLS+c===k);
-      add(i+j-.6, g => { poly(g, diamond(i+.08,j+.08,.84,.84), mine?'rgba(255,230,150,.55)':'rgba(70,120,40,.3)', mine?'#b9883c':'rgba(50,90,30,.45)', 1.5); if (mine) { const [x,y]=iso(i+.5,j+.5); line(g,x-6,y,x+6,y,'#8a5a20',3); line(g,x,y-4,x,y+4,'#8a5a20',3); } else { const [x,y]=iso(i+.5,j+.5); bush(g,x,y+3,.45); } });
+      add(i+j-.6, box, g => { poly(g, diamond(i+.08,j+.08,.84,.84), mine?'rgba(255,230,150,.55)':'rgba(70,120,40,.3)', mine?'#b9883c':'rgba(50,90,30,.45)', 1.5); if (mine) { line(g,cx-6,cy,cx+6,cy,'#8a5a20',3); line(g,cx,cy-4,cx,cy+4,'#8a5a20',3); } else bush(g,cx,cy+3,.45); });
       continue;
     }
     const st = stageOf(p, now);
-    add(i+j+.01, g => {
+    add(i+j+.01, box, g => {
       drawPlot(g,i,j,p,st,t);
       if (k===selectedPlot) poly(g, diamond(i+.02,j+.02,.96,.96,6), null, '#fff', 3);
     });
@@ -168,27 +238,31 @@ function render(t) {
   }
   /* dekorasi */
   DECO_SPOTS.forEach(([i,j],n) => {
-    const type = S.decos[n];
-    if (type) add(i+j+1, g => DECO_DRAW[type](g,...iso(i+.5,j+.5),t));
-    else if (mode.tool==='deco') add(i+j+1, g => { poly(g,diamond(i+.1,j+.1,.8,.8),'rgba(255,255,255,.4)','#fff',2); const [x,y]=iso(i+.5,j+.5); line(g,x-6,y,x+6,y,'#fff',3); line(g,x,y-5,x,y+5,'#fff',3); });
+    const type = S.decos[n], [x,y] = iso(i+.5,j+.5), box = boxAt(x,y,50,95,30);
+    if (type) add(i+j+1, box, g => drawDeco(g,type,x,y,t));
+    else if (mode.tool==='deco') add(i+j+1, box, g => { poly(g,diamond(i+.1,j+.1,.8,.8),'rgba(255,255,255,.4)','#fff',2); line(g,x-6,y,x+6,y,'#fff',3); line(g,x,y-5,x,y+5,'#fff',3); });
   });
-  add(19, g => DECO_DRAW.scarecrow(g,...iso(12.5,6.2),t));
-  add(27.3, g => farmer(g,...iso(12.45,13.4),t));
-  add(30.2, g => { crate(g,...iso(14.6,13.6),'#f5831f'); crate(g,...iso(1.6,11),'#5cb03c'); });
+  const [px,py] = iso(12.45,13.4);
+  add(27.3, boxAt(px,py,20,60,10), g => farmer(g,px,py,t));
   const count = {};
   for (const a of S.animals) {
-    const idx = count[a.type] = (count[a.type]||0)+1, w = walker(a, idx-1, t);
-    add(w.i+w.j, g => { const [x,y] = iso(w.i,w.j); animal(g,a.type,x,y,t+a.id*400,w.dir);
+    const idx = count[a.type] = (count[a.type]||0)+1, w = walker(a, idx-1, t, dt), [x,y] = iso(w.i,w.j);
+    add(w.i+w.j, boxAt(x,y,30,75,12), g => { animal(g,a.type,x,y,t+a.id*400,w.dir);
       const st = animalState(a,now);
       if (st==='ready') bubble(g,x,y-48,ANIMALS[a.type].product,t,'#d8ffc4'); else if (st==='hungry') bubble(g,x,y-48,ANIMALS[a.type].feed,t,'#ffe2d0'); });
   }
-  for (const [type,pen] of Object.entries(PENS)) add(pen.i+pen.w+pen.j+pen.d-.2, g => {
-    const [x,y] = iso(pen.i+pen.w, pen.j+pen.d, 0);
-    const n = count[type]||0;
-    tag(g, x, y+2, ANIMALS[type].name+' '+n+'/'+S.pens[type] + (S.level<ANIMALS[type].lvl?' · Lv'+ANIMALS[type].lvl:''));
-  });
+  for (const [type,pen] of Object.entries(PENS)) {
+    const [x,y] = iso(pen.i+pen.w, pen.j+pen.d), n = count[type]||0;
+    add(pen.i+pen.w+pen.j+pen.d-.2, boxAt(x,y,70,12,14), g => tag(g, x, y+2, ANIMALS[type].name+' '+n+'/'+S.pens[type] + (S.level<ANIMALS[type].lvl?' · Lv'+ANIMALS[type].lvl:'')));
+  }
   items.sort((a,b) => a.d-b.d);
-  for (const it of items) it.draw(g);
+  /* gabungkan dengan daftar statis yang sudah terurut */
+  let k = 0;
+  for (const s of STATICS) {
+    while (k < items.length && items[k].d < s.d) items[k++].draw(g);
+    if (seen(s.box)) s.draw(g);
+  }
+  while (k < items.length) items[k++].draw(g);
 
   for (const r of ready) { const [x,y] = iso(r.i+.5,r.j+.5,38); const a=(Math.sin(t/220+r.k)+1)/2; sparkle(g,x+10,y+a*3,3+a*3,'#fff'); if (mode.tool==='hand' || mode.tool==='harvest') sparkle(g,x-9,y+12-a*3,2+a*2,'#ffe45c'); }
   if (selectedPlot>=0 && S.plots[selectedPlot].crop) { const [i,j]=plotPos(selectedPlot), p=S.plots[selectedPlot], [x,y]=iso(i+.5,j+.5,48); if (progress(p,now)<1) tag(g,x,y,fmtTime(p.readyAt-now)); }
@@ -217,8 +291,8 @@ function clampCam() {
   cam.y = Math.min(MAP_N*TH+20, Math.max(0, cam.y));
 }
 function resize() {
-  DPR = Math.min(2, window.devicePixelRatio || 1); VW = window.innerWidth; VH = window.innerHeight;
-  cv.width = VW*DPR; cv.height = VH*DPR; clampCam();
+  VW = window.innerWidth; VH = window.innerHeight;
+  applyDPR(baseDPR()); clampCam();
 }
 function focusFarm() {
   cam.z = Math.max(fitZoom(), Math.min(1.35, VW/800));

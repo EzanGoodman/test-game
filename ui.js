@@ -396,7 +396,7 @@ function start(hot) {
   let last = 0, acc = 0;
   const loop = t => {
     requestAnimationFrame(loop);
-    if (t-last < 30) return;
+    if (t-last < 10) return; // maks ~60 FPS di layar 120 Hz
     acc += t-last; last = t;
     if (acc > 500) { acc = 0; resolveAll(); fillOrders(); ensureQuests(); hud(); tickPanel(); }
     render(t);

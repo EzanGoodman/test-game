@@ -18,10 +18,39 @@ function ell(g, x, y, rx, ry, fill, stroke, rot=0) {
   if (fill) { g.fillStyle = fill; g.fill(); }
   if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
 }
+/* ---------- sprite cache: digambar sekali ke canvas kecil, lalu cukup drawImage ---------- */
+function makeSprite(x0, y0, x1, y1, scale, draw) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil((x1-x0)*scale); c.height = Math.ceil((y1-y0)*scale);
+  const g = c.getContext('2d'); g.setTransform(scale,0,0,scale,-x0*scale,-y0*scale);
+  draw(g);
+  return { c, x0, y0, w:c.width/scale, h:c.height/scale };
+}
+const blit = (g, s, x=0, y=0, k=1) => g.drawImage(s.c, x+s.x0*k, y+s.y0*k, s.w*k, s.h*k);
+
+/* gradasi bola hanya dibuat sekali per kombinasi warna + ukuran */
+const balls = new Map();
 function ball(g, x, y, r, color, ry=r) {
-  const gr = g.createRadialGradient(x-r*.35, y-ry*.4, r*.1, x, y, Math.max(r,ry)*1.05);
-  gr.addColorStop(0, shade(color,.45)); gr.addColorStop(.5, color); gr.addColorStop(1, shade(color,-.3));
-  ell(g, x, y, r, ry, gr, OUT);
+  const rx = Math.round(r*4)/4 || .25, rv = Math.round(ry*4)/4 || .25, key = color+'|'+rx+'|'+rv;
+  let s = balls.get(key);
+  if (!s) {
+    s = makeSprite(-rx-1, -rv-1, rx+1, rv+1, 4, c => {
+      const gr = c.createRadialGradient(-rx*.35, -rv*.4, rx*.1, 0, 0, Math.max(rx,rv)*1.05);
+      gr.addColorStop(0, shade(color,.45)); gr.addColorStop(.5, color); gr.addColorStop(1, shade(color,-.3));
+      ell(c, 0, 0, rx, rv, gr, OUT);
+    });
+    balls.set(key, s);
+  }
+  blit(g, s, x, y);
+}
+const glows = {};
+function glow(g, x, y, radius, rgb, alpha) {
+  const key = rgb+alpha;
+  glows[key] = glows[key] || makeSprite(-32,-32,32,32, 1, c => {
+    const a = c.createRadialGradient(0,0,2,0,0,32); a.addColorStop(0,`rgba(${rgb},${alpha})`); a.addColorStop(1,`rgba(${rgb},0)`);
+    ell(c,0,0,32,32,a);
+  });
+  blit(g, glows[key], x, y, radius/32);
 }
 function line(g, x1,y1,x2,y2, color, w) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke(); }
 const shadow = (g,x,y,rx,ry=rx*.45) => ell(g, x, y, rx, ry, 'rgba(40,60,20,.22)');
@@ -66,7 +95,8 @@ function produce(g, crop, variant, x, y, r, t=0) {
   let col = v ? v.color : CROPS[crop].color;
   if (v && v.fx==='rainbow') col = '#ff6fb5';
   const fx = v && v.fx;
-  if (fx==='glow' || fx==='ember') { const a = g.createRadialGradient(x,y,1,x,y,r*2.4); a.addColorStop(0, fx==='ember'?'rgba(255,130,20,.65)':'rgba(255,245,150,.7)'); a.addColorStop(1,'rgba(255,230,120,0)'); ell(g,x,y,r*2.4,r*2.4,a); }
+  if (fx==='ember') glow(g, x, y, r*2.4, '255,130,20', .65);
+  else if (fx==='glow') glow(g, x, y, r*2.4, '255,240,140', .7);
   switch (crop) {
     case 'wheat':
       for (const dx of [-.55,0,.55]) {
@@ -160,20 +190,35 @@ function sapling(g, crop, variant, stage, x, y, s, t) {
   }
 }
 
-function drawPlot(g, i, j, p, stage, t) {
-  const top = diamond(i+.04,j+.04,.92,.92,5), base = diamond(i+.04,j+.04,.92,.92,0);
-  const soil = p.watered && p.crop ? '#6b3f22' : p.soil ? '#80491f' : '#9a6232';
+function drawSoil(g, soilColor, fertile) {
+  const top = diamond(.04,.04,.92,.92,5), base = diamond(.04,.04,.92,.92,0);
   poly(g, [top[3],top[2],base[2],base[3]], '#8a5a30', OUT);
   poly(g, [top[1],top[2],base[2],base[1]], '#6f4626', OUT);
   poly(g, top, '#c08a4e', OUT);
-  poly(g, diamond(i+.11,j+.11,.78,.78,5), soil);
-  for (const o of [.3,.5,.7]) { const a = iso(i+.16,j+o,5), b = iso(i+.84,j+o,5); line(g,a[0],a[1],b[0],b[1],'rgba(50,25,8,.3)',2); }
-  if (p.soil) for (const [a,b] of [[.2,.55],[.6,.2],[.75,.75]]) { const q = iso(i+a,j+b,5); ell(g,q[0],q[1],1.4,1,'#f0d27a'); }
+  poly(g, diamond(.11,.11,.78,.78,5), soilColor);
+  for (const o of [.3,.5,.7]) { const a = iso(.16,o,5), b = iso(.84,o,5); line(g,a[0],a[1],b[0],b[1],'rgba(50,25,8,.3)',2); }
+  if (fertile) for (const [a,b] of [[.2,.55],[.6,.2],[.75,.75]]) { const q = iso(a,b,5); ell(g,q[0],q[1],1.4,1,'#f0d27a'); }
+}
+const cropSpots = (crop, variant) => CROPS[crop].kind==='gourd' || (variant && VARIANTS[crop][variant].fx==='giant')
+  ? { scale:1.25, at:[[.5,.55]] } : { scale:.9, at:[[.32,.32],[.7,.34],[.34,.72],[.72,.72]] };
+
+/* tanah dan tanaman di-cache terpisah, supaya tanaman tetap bisa bergoyang */
+const plotSprites = new Map();
+function plotSprite(key, draw) {
+  let s = plotSprites.get(key);
+  if (!s) { s = makeSprite(-52,-60,52,44, 3, draw); plotSprites.set(key, s); }
+  return s;
+}
+function drawPlot(g, i, j, p, stage, t) {
+  const [x,y] = iso(i,j);
+  const color = p.watered && p.crop ? '#6b3f22' : p.soil ? '#80491f' : '#9a6232';
+  blit(g, plotSprite('soil|'+color+'|'+p.soil, c => drawSoil(c, color, p.soil)), x, y);
   if (!p.crop) return;
-  const variant = stage>=3 ? p.variant : null;
-  const single = CROPS[p.crop].kind==='gourd' || (variant && VARIANTS[p.crop][variant].fx==='giant');
-  const spots = single ? [[.5,.55]] : [[.32,.32],[.7,.34],[.34,.72],[.72,.72]];
-  spots.forEach(([a,b]) => { const q = iso(i+a,j+b,5); sapling(g, p.crop, variant, stage, q[0], q[1], single?1.25:.9, t); });
+  const crop = p.crop, variant = stage>=3 ? p.variant || null : null, spots = cropSpots(crop, variant);
+  const sway = stage ? Math.sin(t/650 + (i*3+j)*1.3)*.9 : 0;
+  blit(g, plotSprite(crop+'|'+variant+'|'+stage, c => spots.at.forEach(([a,b]) => { const q = iso(a,b,5); sapling(c, crop, variant, stage, q[0], q[1], spots.scale, 0); })), x+sway, y);
+  /* kilau varian langka tetap bergerak */
+  if (variant && stage===4) for (let k=0;k<3;k++) { const a = t/700 + k*2.1 + i, s = (Math.sin(t/240+k*2+j)+1.3)/2; sparkle(g, x+Math.cos(a)*18, y+2+Math.sin(a)*10, 3*s, VARIANTS[crop][variant].fx==='ember'?'#ffd34d':'#fff'); }
 }
 
 /* ---------- bangunan ---------- */
@@ -211,19 +256,20 @@ function crate(g,x,y,fruit) {
 function smoke(g,x,y,t) {
   for (let k=0;k<3;k++) { const p = ((t/2600)+k/3)%1; ell(g, x+Math.sin(p*5+k)*5, y-p*34, 4+p*7, 3+p*6, `rgba(255,255,255,${.8*(1-p)})`); }
 }
-function chimney(g,i,j,z,t,active) {
+function chimney(g,i,j,z) {
   const [x,y] = iso(i,j,z);
   g.fillStyle = '#d8cbb5'; g.fillRect(x-6,y-18,12,20); g.strokeStyle = OUT; g.strokeRect(x-6,y-18,12,20);
   g.fillStyle = '#8d8070'; g.fillRect(x-8,y-23,16,6);
-  if (active) smoke(g,x,y-26,t);
 }
+const chimneySmoke = (g,i,j,z,t) => { const [x,y] = iso(i,j,z); smoke(g,x,y-26,t); };
 
+/* BUILD = bagian diam (di-cache jadi sprite), BUILD_FX = bagian bergerak */
 const BUILD = {
-  house(g,i,j,t) {
+  house(g,i,j) {
     const f = walls(g,i,j,2,2,46,'#f5e3c0');
     wallPanel(g,f.L,.6,.84,0,30,'#8a5530'); wallPanel(g,f.L,.14,.4,16,32,'#7fd0ee');
     wallPanel(g,f.R,.18,.42,16,32,'#6dbfe0'); wallPanel(g,f.R,.6,.84,16,32,'#6dbfe0');
-    gable(g,i,j,2,2,46,32,'#d9533a','#f5e3c0'); chimney(g,i+.45,j+.6,70,t,true);
+    gable(g,i,j,2,2,46,32,'#d9533a','#f5e3c0'); chimney(g,i+.45,j+.6,70);
     const [x,y] = iso(i+.55,j+2.25); bush(g,x,y,.7,'#ff6b8a');
   },
   barn(g,i,j) {
@@ -255,30 +301,27 @@ const BUILD = {
     poly(g,[iso(i+2,j,42),iso(i+2,j+2,42),iso(i+2,m,66)],'rgba(140,215,250,.55)','#f4ead2',2.5);
     for (let k=1;k<4;k++) line(g,...iso(i+k*.5,j+2,42),...iso(i+k*.5,m,66),'#f4ead2',1.8);
   },
-  bakery(g,i,j,t,active) {
+  bakery(g,i,j) {
     const f = walls(g,i,j,2,2,42,'#f1dcae');
     wallPanel(g,f.R,.2,.8,0,28,'#5b321c','#b98a55');
     const o = f.R(.5,8); ell(g,o[0],o[1],7,6,'#ff9d2e'); ell(g,o[0],o[1]+2,4,4,'#ffe06a');
     wallPanel(g,f.L,.15,.4,14,30,'#7fd0ee'); wallPanel(g,f.L,.6,.85,14,30,'#7fd0ee');
-    gable(g,i,j,2,2,42,30,'#66708f','#f1dcae'); chimney(g,i+.5,j+.55,66,t,active);
+    gable(g,i,j,2,2,42,30,'#66708f','#f1dcae'); chimney(g,i+.5,j+.55,66);
     const [x,y] = iso(i+1.1,j+2,52); ell(g,x,y,13,11,'#fff0c8',OUT); ell(g,x,y+1,9,5.5,'#d18a35',OUT);
     crate(g,...iso(i+2.35,j+1.6),'#d99a48');
   },
-  feedmill(g,i,j,t,active) {
+  feedmill(g,i,j) {
     const f = walls(g,i,j,2,2,44,'#c8894c');
     for (let k=1;k<6;k++) line(g,...f.L(k/6,6),...f.L(k/6,44),'rgba(80,45,20,.35)',1.5);
     wallPanel(g,f.L,.35,.65,0,26,'#6e4225'); wallPanel(g,f.R,.3,.7,16,32,'#6dbfe0');
     gable(g,i,j,2,2,44,28,'#4f9a58','#c8894c');
-    const [x,y] = iso(i+2.05,j+1,56), a0 = active ? t/600 : .5;
-    for (let k=0;k<4;k++) { const a = a0+k*TAU/4; poly(g,[[x,y],[x+Math.cos(a-.13)*30,y+Math.sin(a-.13)*30],[x+Math.cos(a+.22)*28,y+Math.sin(a+.22)*28]],'#f6ecd4',OUT); }
-    ball(g,x,y,4.5,'#8a5530');
     const [sx,sy] = iso(i+.6,j+2.4); ball(g,sx,sy-9,8,'#d9b77c',10); ball(g,sx+13,sy-4,8,'#cfa968',9);
   },
-  dairy(g,i,j,t,active) {
+  dairy(g,i,j) {
     const f = walls(g,i,j,2,2,40,'#e8eef2');
     wallPanel(g,f.L,.55,.83,0,27,'#3f7fbf'); wallPanel(g,f.L,.15,.4,14,28,'#8ad6f0','#3f7fbf');
     wallPanel(g,f.R,.2,.45,14,28,'#8ad6f0','#3f7fbf'); wallPanel(g,f.R,.6,.85,14,28,'#8ad6f0','#3f7fbf');
-    gable(g,i,j,2,2,40,26,'#3f86d0','#e8eef2'); chimney(g,i+.5,j+.6,58,t,active);
+    gable(g,i,j,2,2,40,26,'#3f86d0','#e8eef2'); chimney(g,i+.5,j+.6,58);
     const [x,y] = iso(i+2.3,j+.5);
     const gr = g.createLinearGradient(x-14,0,x+14,0); gr.addColorStop(0,'#f4f7f9'); gr.addColorStop(1,'#93a7b5');
     g.fillStyle = gr; g.fillRect(x-13,y-50,26,46); ell(g,x,y-4,13,6,'#93a7b5'); ell(g,x,y-50,13,7,'#e8eef2',OUT);
@@ -308,17 +351,44 @@ const BUILD = {
   },
 };
 
+const BUILD_FX = {
+  house(g,i,j,t) { chimneySmoke(g,i+.45,j+.6,70,t); },
+  bakery(g,i,j,t,active) { if (active) chimneySmoke(g,i+.5,j+.55,66,t); },
+  dairy(g,i,j,t,active) { if (active) chimneySmoke(g,i+.5,j+.6,58,t); },
+  feedmill(g,i,j,t,active) {
+    const [x,y] = iso(i+2.05,j+1,56), a0 = active ? t/600 : .5;
+    for (let k=0;k<4;k++) { const a = a0+k*TAU/4; poly(g,[[x,y],[x+Math.cos(a-.13)*30,y+Math.sin(a-.13)*30],[x+Math.cos(a+.22)*28,y+Math.sin(a+.22)*28]],'#f6ecd4',OUT); }
+    ball(g,x,y,4.5,'#8a5530');
+  },
+};
+const buildSprites = {};
+function buildingBox(o) {
+  return [(o.i-o.j-o.d)*TW/2-40, (o.i+o.j)*TH/2-125, (o.i+o.w-o.j)*TW/2+75, (o.i+o.w+o.j+o.d)*TH/2+40];
+}
+function drawBuilding(g, id, o) {
+  buildSprites[id] = buildSprites[id] || makeSprite(...buildingBox(o), 2.5, c => BUILD[id](c,o.i,o.j));
+  blit(g, buildSprites[id]);
+}
+
 /* ---------- dekorasi ---------- */
 const DECO_DRAW = {
   flowerbed(g,x,y) { poly(g,[[x-22,y],[x,y-11],[x+22,y],[x,y+11]],'#9a6232',OUT); ['#ff6b8a','#ffd23a','#fff','#b57cf0','#ff6b8a'].forEach((c,k)=>{ const dx=[-12,0,12,-4,7][k], dy=[0,-5,0,4,4][k]; line(g,x+dx,y+dy,x+dx,y+dy-7,'#3f8f2b',2); for(let a=0;a<5;a++) ell(g,x+dx+Math.cos(a*1.26)*3,y+dy-9+Math.sin(a*1.26)*3,2.4,2.4,c); ell(g,x+dx,y+dy-9,1.8,1.8,'#ffb01f'); }); },
   bench(g,x,y) { shadow(g,x,y,22); line(g,x-18,y-8,x-18,y+2,'#6e4225',4); line(g,x+16,y+2,x+16,y+12,'#6e4225',4); poly(g,[[x-22,y-10],[x-14,y-14],[x+22,y+4],[x+14,y+8]],'#c98a4b',OUT); poly(g,[[x-14,y-28],[x+22,y-10],[x+22,y-2],[x-14,y-20]],'#b57a3f',OUT); },
-  lamp(g,x,y,t) { shadow(g,x,y,9); line(g,x,y,x,y-42,'#3c3a46',4); const a=g.createRadialGradient(x,y-48,2,x,y-48,26); a.addColorStop(0,'rgba(255,220,110,.55)'); a.addColorStop(1,'rgba(255,220,110,0)'); ell(g,x,y-48,26,26,a); poly(g,[[x-7,y-55],[x+7,y-55],[x+5,y-42],[x-5,y-42]],'#ffe07a','#3c3a46',2); poly(g,[[x-9,y-55],[x,y-63],[x+9,y-55]],'#3c3a46'); },
+  lamp(g,x,y) { shadow(g,x,y,9); line(g,x,y,x,y-42,'#3c3a46',4); glow(g,x,y-48,26,'255,220,110',.55); poly(g,[[x-7,y-55],[x+7,y-55],[x+5,y-42],[x-5,y-42]],'#ffe07a','#3c3a46',2); poly(g,[[x-9,y-55],[x,y-63],[x+9,y-55]],'#3c3a46'); },
   hay(g,x,y) { shadow(g,x,y,22); ball(g,x-10,y-8,12,'#e8b93c',10); ball(g,x+10,y-6,12,'#e0ac30',10); ball(g,x,y-18,11,'#f0c448',9); },
   tree(g,x,y) { oak(g,x,y,1,'#e5392f'); },
   fountain(g,x,y,t) { shadow(g,x,y+3,30); ell(g,x,y-4,28,14,'#c9c3b4',OUT); ell(g,x,y-7,23,10,'#4bc0e8'); g.fillStyle='#b8b1a2'; g.fillRect(x-4,y-28,8,22); ell(g,x,y-28,11,5,'#d9d3c5',OUT); for(let k=0;k<8;k++){ const p=((t/900)+k/8)%1, d=k%2?1:-1; ell(g,x+d*p*(8+k),y-34-Math.sin(p*3.14)*12+p*26,2.2,2.6,'rgba(190,240,255,.95)'); } },
   windmill(g,x,y,t) { shadow(g,x,y,24); poly(g,[[x-17,y],[x-10,y-62],[x+10,y-62],[x+17,y],[x,y+7]],'#f0e2c4',OUT); poly(g,[[x-13,y-61],[x,y-78],[x+13,y-61]],'#d9533a',OUT); g.fillStyle='#8a5530'; g.fillRect(x-5,y-14,10,17); for(let k=0;k<4;k++){ const a=t/900+k*TAU/4; poly(g,[[x,y-60],[x+Math.cos(a-.1)*36,y-60+Math.sin(a-.1)*36],[x+Math.cos(a+.26)*34,y-60+Math.sin(a+.26)*34]],'#fff6e0',OUT); } ball(g,x,y-60,4,'#8a5530'); },
   scarecrow(g,x,y) { shadow(g,x,y,13); line(g,x,y,x,y-28,'#8a5530',4); line(g,x-17,y-25,x+17,y-27,'#8a5530',4); poly(g,[[x-10,y-30],[x+10,y-30],[x+8,y-12],[x-8,y-12]],'#3f72c4',OUT); ball(g,x,y-38,8,'#f2d6a0'); ell(g,x-3,y-39,1.2,1.6,'#3b2314'); ell(g,x+3,y-39,1.2,1.6,'#3b2314'); ell(g,x,y-43,13,4.5,'#d9a53c',OUT); ball(g,x,y-47,7,'#e3b04a',5); },
 };
+
+const DECO_MOVING = { fountain:true, windmill:true };
+const decoSprites = {};
+function drawDeco(g, type, x, y, t) {
+  if (DECO_MOVING[type]) return DECO_DRAW[type](g,x,y,t);
+  decoSprites[type] = decoSprites[type] || makeSprite(-45,-90,45,30, 3, c => DECO_DRAW[type](c,0,0,0));
+  blit(g, decoSprites[type], x, y);
+}
 
 /* ---------- hewan & petani ---------- */
 function animal(g, type, x, y, t, dir, s=1) {
